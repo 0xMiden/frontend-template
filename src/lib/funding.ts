@@ -13,7 +13,7 @@ type FundingOptions = {
   onStatus: (status: string) => void;
 };
 
-/** Temporary funding helper: replace this call when the SDK provides account funding. */
+/** The React provider exposes WasmWebClient, without MidenClient.accounts.fundAccount. */
 export async function fundAccounts(
   accounts: { id: string; label: string }[],
   { client, runExclusive, consume, waitForCommit, onStatus }: FundingOptions,
@@ -26,7 +26,7 @@ export async function fundAccounts(
   });
   const writeSetting = (key: string, value: string) => runExclusive(() =>
     client.setSetting(key, Array.from(new TextEncoder().encode(value))));
-  // v0.17 stores the fee asset in the protocol configuration received during sync.
+  // Read the fee asset from the protocol configuration received during sync.
   const { feeAsset, blockNum } = await runExclusive(async () => {
     const summary = await client.syncState();
     for (const { id, label } of accounts) {
@@ -134,7 +134,7 @@ export async function requestFaucetTokens(
     return response.json();
   };
   const metadata = await get("get_metadata");
-  // metadata.id is the distribution account, not the fee-asset issuer in v0.17.
+  // metadata.id is the distribution account, not the fee-asset issuer.
   // fundAccounts validates the actual note's script and assets before consuming it.
   const amount = String(metadata.base_amount);
   if (!/^\d+$/.test(amount) || BigInt(amount) <= 0n) {

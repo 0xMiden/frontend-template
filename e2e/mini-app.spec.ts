@@ -139,7 +139,7 @@ test("ordinary browser renders without a provider or local client", async ({
   expect(errors).toEqual([]);
 });
 
-test("released adapter sends the validated payload and decodes a real v0.17 output note", async ({
+test("released adapter sends the validated payload and decodes a real SDK output note", async ({
   context,
   page,
 }) => {
