@@ -1,6 +1,6 @@
 # Miden Frontend App
 
-React 19 + TypeScript + Vite frontend for the Miden blockchain.
+React 19 + TypeScript + Vite frontend for Miden v0.19. Keep all seven direct `@miden-sdk/*` packages pinned to `0.19.1` together.
 
 ## Project Structure
 
@@ -19,6 +19,7 @@ React 19 + TypeScript + Vite frontend for the Miden blockchain.
 ## Build, Dev & Test
 
 ```
+yarn install --frozen-lockfile  # Install and sync the packaged SDK skills
 yarn dev             # Start dev server (Vite)
 yarn build           # Type check + production build (tsc -b && vite build)
 yarn lint            # ESLint
@@ -29,7 +30,7 @@ yarn test:coverage   # Run tests with coverage report
 
 Type checking alone:
 ```
-npx tsc -b --noEmit
+yarn typecheck
 ```
 
 ## SDK Choice: React SDK Hooks First
@@ -42,11 +43,20 @@ Only use the WASM client directly via `useMidenClient()` for operations not cove
 ### Setup — this template's actual providers (`src/providers.tsx`)
 ```tsx
 import { MidenProvider } from "@miden-sdk/react";
+import { AppContent } from "@/components/AppContent";
+import { APP_NAME, MIDEN_RPC_URL, MIDEN_PROVER, MIDEN_STORE_NAME } from "@/config";
 import { MidenFiSignerProvider } from "@miden-sdk/miden-wallet-adapter-react";
 import { WalletAdapterNetwork } from "@miden-sdk/miden-wallet-adapter-base";
 
+const midenConfig = {
+  rpcUrl: MIDEN_RPC_URL,
+  prover: MIDEN_PROVER,
+  storeName: MIDEN_STORE_NAME,
+  useWorker: false,
+};
+
 <MidenProvider
-  config={{ rpcUrl: MIDEN_RPC_URL, prover: MIDEN_PROVER, useWorker: false }}
+  config={midenConfig}
   loadingComponent={<div className="loading">Loading Miden WASM...</div>}
 >
   <MidenFiSignerProvider
@@ -54,15 +64,15 @@ import { WalletAdapterNetwork } from "@miden-sdk/miden-wallet-adapter-base";
     network={WalletAdapterNetwork.Testnet}
     autoConnect={false}
   >
-    <App />
+    <AppContent />
   </MidenFiSignerProvider>
 </MidenProvider>
 ```
 
-> **v0.17 provider order — `MidenProvider` runs OUTSIDE the signer provider.** When a signer provider (`MidenFiSignerProvider`) is an *ancestor* of `MidenProvider`, v0.17 `MidenProvider` treats it as its external keystore and does **not** create the client until the wallet connects (it sees `signerContext.isConnected === false` and returns early). With no wallet connected — before the user connects, or in any environment without the MidenFi extension — the app then hangs forever on "Initializing Miden client…". This template signs entirely through the local `MidenProvider` client — the increment's publish + consume transactions are submitted by the WebClient itself (see the increment flow section below), not the wallet — so `MidenProvider` runs in local-keystore mode (no signer above it → it initializes immediately and the whole increment works without a connected wallet), with `MidenFiSignerProvider` *inside* it purely for the connect button (for apps that additionally want wallet-signed transactions). If instead you DO want `MidenProvider` to sign via the wallet, put the signer provider above it — but then gate your UI on `useMiden().isReady` / signer connection (show a "connect" screen), don't expect the client before the wallet connects. (This init-gating behavior is undocumented in the migration guide; verified against `web-sdk` `packages/react-sdk/src/context/MidenProvider.tsx`.)
+Keep the counter's `MidenProvider` outside `MidenFiSignerProvider`. Its local keystore is available without connecting a wallet. The inner signer provider supports the optional connect button. Use `() => connect()` for that button. An ancestor signer instead gates client initialization on connection and selects its own store. Keep the provider config stable across renders.
 
 ### Query Hooks
-Each returns its own result shape plus `isLoading`, `error`, `refetch`:
+Check each result type for its loading and refresh fields. For example, `useSyncState()` exposes `isSyncing` and `sync`.
 ```tsx
 const { accounts } = useAccounts();           // wallets is @deprecated (mirrors accounts); faucets is @deprecated and always empty — detect faucets per-account from components
 const { account, assets, getBalance } = useAccount(accountId);
@@ -72,8 +82,7 @@ const { assetMetadata } = useAssetMetadata([faucetId]);
 ```
 
 ### Mutation Hooks
-Each returns its own action function plus `isLoading`, `stage`, `error`, `reset`.
-Transaction stages: `idle → executing → proving → submitting → complete`
+`useCreateWallet()` exposes `isCreating`. Transaction hooks such as `useTransaction()` expose `isLoading` and `stage` (`idle → executing → proving → submitting → complete`).
 ```tsx
 const { createWallet } = useCreateWallet();
 const { send, stage } = useSend();
@@ -118,10 +127,13 @@ vi.mock("@miden-sdk/react", () => import("@/__tests__/mocks/miden-sdk-react"));
 import { useAccounts } from "@miden-sdk/react";
 
 // 3. Override in individual tests
-vi.mocked(useAccounts).mockReturnValue({ wallets: [], ... });
+vi.mocked(useAccounts).mockReturnValue({
+  accounts: [], wallets: [], faucets: [],
+  isLoading: false, error: null, refetch: vi.fn(),
+});
 ```
 
-See `testing-patterns` skill for full mock factory reference and fixture data.
+Use the mock factory in `src/__tests__/mocks/miden-sdk-react.ts`. The `testing-patterns` example omits two fields required in v0.19.1. Local `useMiden()` mocks need `hasSigner: false` and `clientStoreName: null` even for a named local store.
 
 ## Verification Sequence
 
@@ -137,7 +149,7 @@ Automated verification runs in layers (each catches different failure classes):
 Two tools are available for browser verification. Use whichever is appropriate:
 
 #### Playwright MCP (visual verification, no wallet)
-Configured in `.mcp.json`. Use for checking that the UI renders correctly, no console errors, layout looks right. Cannot interact with the MidenFi wallet extension.
+Configured in `.mcp.json`. Use for checking that the UI renders correctly, no console errors, layout looks right. Cannot interact with the Bread wallet extension.
 
 1. Start dev server: `yarn dev`
 2. Use Playwright MCP tools to navigate to `http://localhost:5173`
@@ -145,7 +157,7 @@ Configured in `.mcp.json`. Use for checking that the UI renders correctly, no co
 4. Check the browser console for errors
 
 #### Claude in Chrome (full verification, with wallet)
-Use for wallet-dependent features. Connects to the user's real browser where MidenFi is installed.
+Use for wallet-dependent features. Connects to the user's real browser where Bread is installed.
 
 1. Start Claude Code with `claude --chrome` (or run `/chrome` in session)
 2. Start dev server: `yarn dev`
@@ -174,19 +186,24 @@ cargo miden build --release
 ```bash
 .claude/hooks/check-artifacts.sh
 ```
-Note: this hook only checks that `.masp` files are present and non-trivial in size — it does **not** validate the MASP/MAST format version, so it will not catch a v0.16 ↔ v0.17 mismatch.
+The hook checks presence and size. Test both packages together with the installed SDK to verify compatibility.
 
-### v0.17 compatibility
-Build both packages with project-template's midenup channel `0.17.0` (guest SDK `0.15.0`, compiler `0.11.0`) in the separate contract project, then replace the frontend artifacts together. Deploy a public counter with current NoAuth + BasicWallet components and configure `VITE_MIDEN_COUNTER_ADDRESS`; no default v0.17 deployment is bundled.
+### v0.19 compatibility
 
-Before upgrading an existing profile, consume v0.16 private notes and back up its browser-keystore secret keys using v0.16 first: the v0.17 SDK automatically deletes the old IndexedDB store, including its secret keys. v0.16 account/note exports cannot be imported into v0.17. Release-candidate v0.17 stores are also incompatible but are not reset automatically. Use a fresh browser origin/profile for this disposable demo or after a chain reset; do not add application code to silently clear databases or keys. The React SDK MidenProvider does not expose a `storeName` option for local clients.
+Use the v0.19 project-template host and its pinned contract channel `0.17.0` (guest SDK `0.15.0`, compiler `0.11.0`). Replace the two format-7 packages from the same build. Deploy a public counter with NoAuth + BasicWallet and set `VITE_MIDEN_COUNTER_ADDRESS`. No deployment is bundled.
+
+### Local storage and upgrades
+
+- Back up keys and private state first. Keep the same origin, profile, network and store name for upgrades. Leave `VITE_MIDEN_STORE_NAME` unset to reuse the previous network default. For isolated workspaces or a chain reset, set a distinct stable `storeName` per workspace and network. A different name opens another store without copying anything.
+- The browser SDK upgrades stable v0.17 and v0.18 stores in place. Its one-time cutover clears stores with no client stamp or a stamp below `0.17.0`, including prereleases of that version. A newer schema is refused without deletion. See [Upgrading an existing browser profile](README.md#upgrading-an-existing-browser-profile).
+- Never call `migrateStorage` or `clearMidenStorage` on startup. They can delete every database prefixed `MidenClientDB_` on this origin. Keep one live client per store. Preserve the mini-app's separate `localStorage` journal.
 
 ### Failure recovery
 - **Missing artifacts**: Build contracts with `cargo miden build` or ask the PM to supply the `.masp` files
 - **Stale artifacts**: Rebuild and re-copy after contract changes
-- **Deserialization failure at runtime**: Version mismatch — rebuild contracts with a `cargo-miden` toolchain matching the `@miden-sdk/miden-sdk` version in `package.json` (v0.17 for this template)
+- If deserialization fails at runtime, rebuild both contracts in the matching project-template checkout with its pinned guest toolchain.
 
-## v0.17 Increment Flow
+## v0.19 Increment Flow
 
 The counter combines **public NoAuth + BasicWallet + the compiled counter component**. NoAuth still pays fees, and BasicWallet is required to receive P2ID funding. This publicly writable demo must only hold test tokens.
 
@@ -201,25 +218,23 @@ Funding behavior is unit-tested; also verify the complete increment flow on a fe
 ### Retained client configuration
 
 - **`useWorker: false` on `MidenProvider`** (`src/providers.tsx`) keeps imported counter state and transaction application in the same client instance. This was introduced for the v0.16 worker's separate in-memory SMT forests and remains this template's configuration.
-- **Remote prover for submits.** `useTransaction` and `useConsume` use the provider's prover configuration, keeping proof generation off the main thread. Use stable v0.17 RPC, prover and note transport services together. For custom networks using private notes, set the matching `noteTransportUrl` in the provider config too.
+- **Remote prover for submits.** `useTransaction` and `useConsume` use the provider's prover configuration, keeping proof generation off the main thread. Use RPC, prover and note transport services for the same v0.19 network. For custom networks using private notes, set the matching `noteTransportUrl` in the provider config too.
 
 On a network enforcing registration, obtain an invitation and call `client.registerAccount(accountId, invitationCode)` under `runExclusive` after syncing. The funding helper reports the new account ID needing registration before requesting tokens or proving.
 
-Use `useCreateWallet({ storageMode: "private", authScheme: 2 })`: the explicit numeric Falcon discriminant avoids the installed SDK's invalid default. Keep the existing SDK settings key to recover funded senders across reloads.
+Use `const { createWallet } = useCreateWallet()` and `await createWallet({ storageMode: "private" })`. Falcon is the default. Keep `counter:sender:rc7` and `counter:funding:<accountId>` in SDK settings to recover funded senders and pending funding notes.
 
-SDK mutation hooks acquire `runExclusive` themselves; never wrap those hooks in another lock. The installed `useWaitForCommit` does not lock internally, so wrap that wait. Direct client calls must also be serialized.
+Mutation hooks acquire their own locks. Wrap `waitForCommit(txId, pollOptions)` and sequences of direct client calls in `runExclusive`. Never nest locks.
 
 Keep this template's publish/consume flow simple: do not add a persistent pending-operation state machine or resume UI unless requested. Keep the local sender ID and returned funding note ID in SDK settings. Timeouts do not cancel submissions; recovery of the whole operation across retries or reloads is outside this example's scope.
 
-Keep all funding logic, including HTTP/PoW, in `src/lib/funding.ts`, behind `fundAccounts` so a future SDK method can replace it. Avoid additional hooks or recovery abstractions. If an HTTP request fails, sync and check for an issued funding note before surfacing the error. Reuse available funding on subsequent attempts, selecting only standard P2ID notes with the chain's fee asset. `useMint` executes the issuer's faucet account; it does not request tokens from the public faucet HTTP API.
+Keep HTTP and PoW in `src/lib/funding.ts` behind `fundAccounts`. The standalone `MidenClient` has `accounts.fundAccount` and `accounts.requestFundingNote`. The raw `WasmWebClient` from `useMidenClient()` lacks those resources. Avoid opening a second client on the same store. Avoid additional hooks or recovery abstractions. If an HTTP request fails, sync and check for an issued funding note before surfacing the error. Reuse available funding on subsequent attempts, selecting only standard P2ID notes with the chain's fee asset. `useMint` executes the issuer's faucet account; it does not request tokens from the public faucet HTTP API.
 
-Keep bounded polling for the exact funding/increment note IDs. `useWaitForNotes` now creates a fresh AccountId per poll and filters block-locked notes, but still cannot filter by note ID. `useSessionAccount` consumes all currently available notes with local proving; it does not fit this flow's targeted consumption and existing sender recovery. After transaction commitment, sync and read the count directly.
+Keep bounded polling for the exact funding and increment note IDs. `useWaitForNotes` filters for standard payments and cannot target the compiled increment note. After commitment, sync and read the count directly.
 
 ## Critical Pitfalls
 
-**WASM init must complete first**: Always use MidenProvider's `loadingComponent` or check `useMiden().isReady`. Components rendering before WASM init will crash.
-
-**Recursive WASM access crashes**: Never call client methods concurrently. Use `runExclusive()` from `useMiden()` for sequential execution. Built-in hooks handle this automatically.
+Gate components calling `useMidenClient()` on `useMiden().isReady`. The provider can render children before `loadingComponent` appears. Keep SDK calls in order and serialize multi-step operations with `runExclusive`.
 
 **COOP/COEP for multi-threaded WASM**: The SDK's default single-threaded build does not require isolation headers. The `/mt` build uses SharedArrayBuffer and requires `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` in development and production. This template already opts into those headers in `vite.config.ts`.
 
@@ -236,11 +251,11 @@ For non-developer users building with this template:
 5. Automated hooks verify correctness at every step
 6. Automated hooks run full tests + build after each code edit
 7. Review the app in the browser: `yarn dev` → open `http://localhost:5173`
-8. If using wallet features, install the MidenFi browser extension to test
+8. If using wallet features, install the Bread browser extension to test
 
 ### Known limitations
 - **Visual correctness**: Automated tests verify structure and behavior, not visual appearance. Review the app in the browser for styling issues.
-- **Wallet extension**: Real wallet interactions require the MidenFi browser extension. Tests mock the wallet adapter.
+- Verify wallet interactions with the Bread extension or app. The mini-app browser tests run the released adapter against a controlled provider.
 - **Network-dependent features**: Some features (syncing, transaction submission) require testnet connectivity.
 
 ## Miden Skills
@@ -254,25 +269,15 @@ For Miden-specific guidance, Claude auto-loads these skills when relevant:
 - `frontend-pitfalls` — All frontend/WASM/browser pitfalls with safe/unsafe examples
 - `vite-wasm-setup` — Vite + WASM configuration, deployment headers, troubleshooting
 - `signer-integration` — External signer setup (Para, Turnkey, MidenFi)
-- `chain-anchored-execution` — Block-bound execution and offline co-signing; v0.17 multisig requests execute at the tip with their declared bound block, not at a shared anchor
+- `chain-anchored-execution` — Block-bound execution and offline co-signing
+- `observability` — Client tracing and metrics
 - `wallet-adapter-integration` — Connecting through the MidenFi wallet adapter, its lifecycle and error taxonomy
 - `frontend-source-guide` — Source lookup for advanced frontend work
 - `miden-concepts` — Miden architecture from a developer perspective
 
-**All but `miden-concepts` are installed, not committed.** They ship inside the
-`@miden-sdk/*` packages and land in `.claude/skills/` during `yarn install`, via
-the `prepare` script. That means they always match the SDK version in
-`package.json`: bump the SDK and the guidance follows, instead of sitting at
-whatever was committed months earlier.
+The ten SDK skills come from the installed packages. `yarn install` runs the `prepare` hook. Run `yarn miden-skills sync` to refresh them explicitly. Check `.claude/skills/.miden-skills.json` and compare the copies with the installed packages, since the hook tolerates sync failures. Keep generated skills untracked.
 
-Nothing to do by hand: `yarn install` populates them. To refresh explicitly, run
-`yarn miden-skills sync`. If `.claude/skills/` looks empty, you have not
-installed dependencies yet.
-
-`miden-concepts` is still committed here, because it describes the protocol
-rather than the SDK and so is not published to npm. It is synced from
-[agent-tools PR #18](https://github.com/0xMiden/agent-tools/pull/18), commit
-`4c0951c12a02fb1bcfa7a60f166949e2c10b622e`, with the account-upgrade skill linked upstream.
+The committed `miden-concepts` skill follows [agent-tools](https://github.com/0xMiden/agent-tools/blob/main/skills/miden-concepts/SKILL.md) for v0.19. Check the installed React types and implementation when an example disagrees. In v0.19.1, `MidenConfig.storeName` is supported for local clients despite the older guidance in `react-sdk-patterns`.
 
 ## General Frontend Skills (Recommended)
 

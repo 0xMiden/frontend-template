@@ -1,4 +1,4 @@
-// Public NoAuth + BasicWallet counter on testnet, compatible with v0.17.
+// Public NoAuth + BasicWallet counter on testnet, compatible with v0.19.
 // Set a deployed account ID (hex or bech32); unset or empty leaves it unconfigured.
 export const COUNTER_ADDRESS: string | null =
   import.meta.env.VITE_MIDEN_COUNTER_ADDRESS || null;
@@ -19,7 +19,7 @@ export const NETWORK_POLL_INTERVAL_MS = 2_500;
 // network block cycles with margin.
 export const NETWORK_POLL_TIMEOUT_MS = 60_000;
 
-// Compiled v0.17 increment-note package, fetched at runtime for the counter.
+// Compiled v0.19 increment-note package, fetched at runtime for the counter.
 export const INCREMENT_NOTE_PACKAGE_URL = "/packages/increment-note.masp";
 
 // Application display name (used by wallet adapter)
@@ -28,6 +28,8 @@ export const APP_NAME = "Miden Template";
 // Miden SDK configuration — override via environment variables
 export const MIDEN_RPC_URL =
   import.meta.env.VITE_MIDEN_RPC_URL ?? "testnet";
+// Keep the SDK's network default unless this workspace needs a separate store.
+export const MIDEN_STORE_NAME = import.meta.env.VITE_MIDEN_STORE_NAME || undefined;
 // Custom RPCs must explicitly choose a faucet for the same chain.
 export const MIDEN_FAUCET_URL = import.meta.env.VITE_MIDEN_FAUCET_URL ??
   (MIDEN_RPC_URL === "testnet" ? "https://faucet-api.testnet.miden.io" : "");

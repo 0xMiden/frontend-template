@@ -49,6 +49,8 @@ describe("Provider Setup Pattern", () => {
       sync: vi.fn(),
       runExclusive: vi.fn(),
       prover: null,
+      hasSigner: false,
+      clientStoreName: null,
       signerAccountId: null,
       signerConnected: null,
     });
@@ -67,6 +69,8 @@ describe("Provider Setup Pattern", () => {
       sync: vi.fn(),
       runExclusive: vi.fn(),
       prover: null,
+      hasSigner: false,
+      clientStoreName: null,
       signerAccountId: null,
       signerConnected: null,
     });

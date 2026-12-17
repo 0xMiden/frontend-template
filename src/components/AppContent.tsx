@@ -8,15 +8,8 @@ import { Counter } from "@/components/Counter";
 import "./AppContent.css";
 
 function WalletButton() {
-  // Use the MidenFi-specific hook (not the generic `useSigner()`) so we can
-  // gate on `wallet.readyState`. `useSigner().connect()` calls through to the
-  // same provider, but at the moment the user clicks the button the adapter
-  // may not yet have detected `window.midenWallet` — detection is polled, see
-  // `scopePollingDetectionStrategy` in @miden-sdk/miden-wallet-adapter-base.
-  // When readyState is NotDetected, MidenFiSignerProvider falls back to
-  // `window.open(adapter.url, "_blank")` — the Chrome Web Store URL — which
-  // on some platforms redirects to the Play Store. Disabling the button
-  // until the extension is detected prevents the fallback from firing.
+  // Wait for injection or a supported mobile handoff. Calling connect() while
+  // NotDetected opens the extension store instead of connecting to Bread.
   const { wallet, connected, connecting, connect, disconnect } =
     useMidenFiWallet();
   const readyState = wallet?.readyState;
@@ -25,7 +18,7 @@ function WalletButton() {
     readyState === WalletReadyState.Loadable;
 
   if (!walletReady) {
-    return <button disabled>Install MidenFi Wallet</button>;
+    return <button disabled>Install Bread Wallet</button>;
   }
   if (connected) {
     return <button onClick={disconnect}>Disconnect Wallet</button>;
@@ -33,7 +26,7 @@ function WalletButton() {
   if (connecting) {
     return <button disabled>Connecting...</button>;
   }
-  return <button onClick={connect}>Connect Wallet</button>;
+  return <button onClick={() => connect()}>Connect Wallet</button>;
 }
 
 export function AppContent() {

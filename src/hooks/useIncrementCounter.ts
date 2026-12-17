@@ -46,7 +46,7 @@ const pollOptions = {
 const sleep = () => new Promise((resolve) => setTimeout(resolve, pollOptions.intervalMs));
 
 /**
- * v0.17 counter increment.
+ * v0.19 counter increment.
  *
  * The counter is a public, `NoAuth` account, so anyone can execute a transaction
  * against it. Incrementing is a two-transaction flow (mirroring the
@@ -119,8 +119,7 @@ export function useIncrementCounter(counterAddress: string) {
       // Keep this key to recover senders funded by earlier versions of the example.
       let senderId = await readSetting("counter:sender:rc7");
       if (!senderId || !await runExclusive(() => client.getAccount(parseAccountId(senderId!)))) {
-        // Explicit numeric Falcon discriminant avoids the SDK's invalid default.
-        const sender = await createWallet({ storageMode: "private", authScheme: 2 });
+        const sender = await createWallet({ storageMode: "private" });
         senderId = sender.id().toString();
         await writeSetting("counter:sender:rc7", senderId);
       }

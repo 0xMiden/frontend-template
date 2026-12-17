@@ -32,7 +32,7 @@ This entry does not mount `MidenProvider` or `MidenFiSignerProvider`, create a l
 
 For app-owned transactions where Bread supplies only signatures, use the separate signer-provider pattern in the [Mini-app guides](https://docs.miden.xyz/builder/mini-apps/). Connecting the existing counter does not change who submits its transactions.
 
-The example retains this repository's stable pins: adapter packages `0.17.0`, core SDK `0.17.1`, React SDK `0.17.0`, and Vite plugin `0.17.0`. A deployed wallet may use another release. Check compatibility on the actual wallet, especially before adding serialized custom transactions. This example uses the supported typed public-send payload; it does not call the declared but unimplemented `createAccount` capability.
+This example pins the adapter, core SDK, React SDK and Vite plugin to `0.19.1`. It uses the typed public-send payload from `useWallet()`. Its `WalletContextState` has no `createAccount` method. Check compatibility with the deployed Bread version before adding serialized custom transactions. The starter waits for an injected provider, even on phones where the adapter can offer an external app handoff.
 
 ## Send and recover
 
@@ -59,7 +59,7 @@ corepack yarn playwright install chromium
 corepack yarn test:browser
 ```
 
-Browser tests start a short-lived production-preview subprocess on `127.0.0.1:4179` and stop it with the runner. They cover provider absence/delayed injection, connection refusal, the real adapter's payload and v0.17 note decoding, accepted-ID recovery across reload, changed accounts, unknown outcomes, competing tabs and a narrow viewport. They assert that the wallet-managed entry makes no network request outside its origin and creates no IndexedDB client store when opened without a provider.
+Browser tests start a short-lived production-preview subprocess on `127.0.0.1:4179` and stop it with the runner. They cover provider absence/delayed injection, connection refusal, the real adapter's payload and v0.19.1 output-note decoding, accepted-ID recovery across reload, changed accounts, unknown outcomes, competing tabs and a narrow viewport. They assert that the wallet-managed entry makes no network request outside its origin and creates no IndexedDB client store when opened without a provider.
 
 These tests simulate the injected wallet, not Bread's extension/native approvals or a live chain. Before distributing a real app, separately verify the actual supported platforms, unlock/refusal/account-switch behavior, fees/admission, provider compatibility and chain settlement. Use disposable Testnet accounts. Build produces both `dist/index.html` and `dist/mini-app.html`; point the app's URL at the latter. Serve WASM with its proper MIME type and retain the template's isolation headers where needed.
 
@@ -67,4 +67,4 @@ These tests simulate the injected wallet, not Bread's extension/native approvals
 
 The reviewed wallet's current [Explore reader](https://github.com/0xMiden/wallet/blob/main/src/lib/explore-config/source.ts) reads per-network catalogs from [wallet-explore](https://github.com/0xMiden/wallet-explore), including `testnet.json` and repository icons. Prepare a catalog PR there with the actual HTTPS app URL, locale text, category, version bump and any icon, following that repository's validator. Listing does not grant connection, signing permission, admission or an endorsement.
 
-[wallet-config](https://github.com/0xMiden/wallet-config) is the agreed destination for consolidation of dynamic wallet data. Explore migration and the corresponding wallet release are pending in the reviewed source. Confirm the deployed reader and schema before changing the submission destination; do not assume migration is released. This example creates neither a catalog entry nor a deployment. For the full integration and publishing workflow, use the Mini-app guides ([current](https://docs.miden.xyz/next/builder/mini-apps/) / [v0.17](https://docs.miden.xyz/builder/mini-apps/)) introduced by [docs PR381](https://github.com/0xMiden/docs/pull/381).
+[wallet-config](https://github.com/0xMiden/wallet-config) is the agreed destination for consolidation of dynamic wallet data. Explore migration and the corresponding wallet release are pending in the reviewed source. Confirm the deployed reader and schema before changing the submission destination; do not assume migration is released. This example creates neither a catalog entry nor a deployment. For the integration and publishing workflow, see the [Mini-app guides](https://docs.miden.xyz/builder/mini-apps/).

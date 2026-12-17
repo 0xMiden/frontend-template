@@ -67,7 +67,7 @@ function walletState(
     disconnect = vi.fn(async () => undefined),
     requestTransaction = vi.fn(async () => "0xtx"),
   } = overrides;
-  // Build a shape that satisfies WalletContextState; the inner `Wallet`
+  // Build a shape that satisfies MidenFiWalletContextState; the inner `Wallet`
   // (`{ adapter, readyState }`) shape requires an Adapter, which we stub
   // with a structural cast since the component only reads `readyState`.
   const innerWallet = {
@@ -107,6 +107,8 @@ const midenReady = {
   sync: vi.fn(),
   runExclusive: vi.fn(),
   prover: null,
+  hasSigner: false,
+  clientStoreName: null,
   signerAccountId: null,
   signerConnected: null,
 };
@@ -165,6 +167,8 @@ describe("AppContent", () => {
       sync: vi.fn(),
       runExclusive: vi.fn(),
       prover: null,
+      hasSigner: false,
+      clientStoreName: null,
       signerAccountId: null,
       signerConnected: null,
     });
@@ -178,7 +182,7 @@ describe("AppContent", () => {
 
   it("shows disabled install-wallet button when extension is not detected", () => {
     render(<AppContent />);
-    const button = screen.getByRole("button", { name: "Install MidenFi Wallet" });
+    const button = screen.getByRole("button", { name: "Install Bread Wallet" });
     expect(button).toBeDisabled();
   });
 
@@ -231,7 +235,7 @@ describe("AppContent", () => {
     render(<AppContent />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Connect Wallet" }));
-    expect(mockConnect).toHaveBeenCalledOnce();
+    expect(mockConnect).toHaveBeenCalledExactlyOnceWith();
   });
 
   it("calls disconnect on wallet button click", async () => {
@@ -261,6 +265,8 @@ describe("AppContent", () => {
       sync: vi.fn(),
       runExclusive: vi.fn(),
       prover: null,
+      hasSigner: false,
+      clientStoreName: null,
       signerAccountId: null,
       signerConnected: null,
     });

@@ -178,7 +178,7 @@ describe("useIncrementCounter", () => {
     vi.mocked(useMiden).mockReturnValue({
       client: null, isReady: true, isInitializing: false, error: null,
       sync: vi.fn(), runExclusive: exclusive, prover: null,
-      signerAccountId: null, signerConnected: null,
+      hasSigner: false, clientStoreName: null, signerAccountId: null, signerConnected: null,
     });
     vi.mocked(useMidenClient).mockReturnValue(client as unknown as ReturnType<typeof useMidenClient>);
     vi.mocked(useCreateWallet).mockReturnValue({ createWallet } as unknown as ReturnType<typeof useCreateWallet>);
@@ -209,7 +209,7 @@ describe("useIncrementCounter", () => {
       expect(result.current.error).toBeNull();
       expect(result.current.count).toBe(4);
       expect(createWallet).toHaveBeenCalledOnce();
-      expect(createWallet).toHaveBeenCalledWith({ storageMode: "private", authScheme: 2 });
+      expect(createWallet).toHaveBeenCalledWith({ storageMode: "private" });
       expect(execute).toHaveBeenCalledOnce();
       expect(consume).toHaveBeenLastCalledWith({ accountId: COUNTER_ADDRESS, notes: ["STUB_NOTE_ID"] });
       expect(waitForCommit).toHaveBeenCalledWith("publish", expect.objectContaining({ timeoutMs: 60000 }));
@@ -246,6 +246,7 @@ describe("useIncrementCounter", () => {
   it("recovers an existing sender after remount", async () => {
     const first = await setup();
     await act(async () => { await first.result.current.increment(); });
+    expect(settings.has("counter:sender:rc7")).toBe(true);
     first.unmount();
     holder.n = 3;
     const second = await setup();
