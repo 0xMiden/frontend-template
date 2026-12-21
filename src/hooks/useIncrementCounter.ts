@@ -4,6 +4,8 @@ import {
   useTransaction, useWaitForCommit,
 } from "@miden-sdk/react";
 import {
+  AccountComponent,
+  StorageSlotArray,
   Package,
   NoteScript,
   Note,
@@ -22,6 +24,7 @@ import {
 import { parseAccountId, randomWord } from "@/lib/miden";
 import { fundAccounts } from "@/lib/funding";
 import {
+  COUNTER_ACCOUNT_PACKAGE_URL,
   COUNTER_SLOT_NAME,
   EXPLORER_BASE_URL,
   INCREMENT_NOTE_PACKAGE_URL,
@@ -37,6 +40,21 @@ const countKey = () =>
 function readCount(account: Account): number {
   const value = account.storage().getMapItem(COUNTER_SLOT_NAME, countKey());
   return value ? Number(value.toU64s()[0]) : 0;
+}
+
+// The Rust counter uses the same storage map, but the MASM note calls two different roots.
+async function checkCounterCode(account: Account) {
+  const response = await fetch(COUNTER_ACCOUNT_PACKAGE_URL);
+  if (!response.ok) throw new Error(`Cannot load counter component: HTTP ${response.status}`);
+  const pkg = Package.deserialize(new Uint8Array(await response.arrayBuffer()));
+  const component = AccountComponent.fromPackage(pkg, new StorageSlotArray());
+  const procedures = component.getProcedures();
+  const code = account.code();
+  if (procedures.length !== 2 || !procedures.every(({ digest }) => code.hasProcedure(digest))) {
+    throw new Error(
+      "This account does not match the MASM counter. Set VITE_MIDEN_COUNTER_ADDRESS to a counter deployed from the matching packages and restart the app.",
+    );
+  }
 }
 
 const pollOptions = {
@@ -61,8 +79,10 @@ export function useIncrementCounter(counterAddress: string) {
   // Non-null while an increment is in flight; also drives the button label.
   const [status, setStatus] = useState<string | null>(null);
   const [count, setCount] = useState<number | null>(null);
-  const inFlight = useRef(false);
   const { runExclusive, isReady } = useMiden();
+  const [compatibleAddress, setCompatibleAddress] = useState<string | null>(null);
+  const canIncrement = isReady && compatibleAddress === counterAddress;
+  const inFlight = useRef(false);
   const client = useMidenClient();
   const { createWallet } = useCreateWallet();
   const { consume } = useConsume();
@@ -72,11 +92,12 @@ export function useIncrementCounter(counterAddress: string) {
   // Fetch the on-chain counter value: import the public counter on first call,
   // sync, and read its storage map. All WASM calls are serialized via
   // runExclusive to avoid "recursive use of an object" errors.
-  const loadCount = useCallback(async (): Promise<number | null> => {
-    if (!isReady || !counterAddress) return null;
+  const loadCount = useCallback(async (refresh = false) => {
+    setCompatibleAddress(null);
+    if (!isReady || !counterAddress) return false;
     return await runExclusive(async () => {
       const counterId = parseAccountId(counterAddress);
-      if (!(await client.getAccount(counterId))) {
+      if (refresh || !(await client.getAccount(counterId))) {
         await client.importAccountById(counterId);
       }
       await client.syncState();
@@ -86,12 +107,13 @@ export function useIncrementCounter(counterAddress: string) {
         setError(
           `Counter account not found on-chain (${counterAddress}). Check VITE_MIDEN_COUNTER_ADDRESS / src/config.ts and confirm the counter is deployed on the configured network.`,
         );
-        return null;
+        return false;
       }
-      const newCount = readCount(account);
-      setCount(newCount);
+      setCount(readCount(account));
+      await checkCounterCode(account);
+      setCompatibleAddress(counterAddress);
       setError(null);
-      return newCount;
+      return true;
     });
   }, [isReady, client, runExclusive, counterAddress]);
 
@@ -102,11 +124,17 @@ export function useIncrementCounter(counterAddress: string) {
   }, [loadCount]);
 
   const increment = useCallback(async () => {
-    if (!isReady || !counterAddress || inFlight.current) return;
+    if (!canIncrement || inFlight.current) return;
     inFlight.current = true;
     setStatus("Preparing increment...");
     setError(null);
     try {
+      // Re-import before creating or funding the sender in case the deployed code changed.
+      if (!await loadCount(true)) return;
+      const response = await fetch(INCREMENT_NOTE_PACKAGE_URL);
+      if (!response.ok) throw new Error(`Cannot load increment note: HTTP ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+
       // SDK mutation hooks own their locks: never call them inside runExclusive.
       // useWaitForCommit doesn't lock internally in this SDK; serialize it here.
       const committed = (txId: string) => runExclusive(() => waitForCommit(txId, pollOptions));
@@ -124,15 +152,11 @@ export function useIncrementCounter(counterAddress: string) {
         await writeSetting("counter:sender:rc7", senderId);
       }
 
-      await runExclusive(() => client.importAccountById(parseAccountId(counterAddress)));
       await fundAccounts([
         { id: senderId, label: "sender" },
         { id: counterAddress, label: "counter" },
       ], { client, runExclusive, consume, waitForCommit, onStatus: setStatus });
 
-      const response = await fetch(INCREMENT_NOTE_PACKAGE_URL);
-      if (!response.ok) throw new Error(`Cannot load increment note: HTTP ${response.status}`);
-      const bytes = new Uint8Array(await response.arrayBuffer());
       const { request, noteId } = await runExclusive(async () => {
         const pkg = Package.deserialize(bytes);
         const noteScript = NoteScript.fromPackage(pkg);
@@ -185,10 +209,11 @@ export function useIncrementCounter(counterAddress: string) {
       inFlight.current = false;
       setStatus(null);
     }
-  }, [isReady, counterAddress, client, runExclusive, createWallet, consume, execute, waitForCommit, loadCount]);
+  }, [canIncrement, counterAddress, client, runExclusive, createWallet, consume, execute, waitForCommit, loadCount]);
 
   return {
     increment,
+    canIncrement,
     count,
     isSubmitting: status !== null,
     status,

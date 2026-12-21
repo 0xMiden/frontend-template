@@ -6,12 +6,12 @@ export function ConfiguredCounter({
 }: {
   counterAddress: string;
 }) {
-  const { increment, count, isSubmitting, status, error, explorerUrl } =
+  const { increment, canIncrement, count, isSubmitting, status, error, explorerUrl } =
     useIncrementCounter(counterAddress);
 
   // While an increment is in flight the button shows the current step; otherwise
   // it shows the on-chain count and clicking it runs the increment (publish note
-  // -> counter consumes it). Disabled until the count has been read.
+  // -> counter consumes it). A readable counter may still have incompatible code.
   const buttonLabel = isSubmitting
     ? (status ?? "Working...")
     : `count is ${count ?? "..."}`;
@@ -21,7 +21,7 @@ export function ConfiguredCounter({
       <button
         className="counter-button"
         onClick={increment}
-        disabled={isSubmitting || count === null}
+        disabled={isSubmitting || count === null || !canIncrement}
       >
         {buttonLabel}
       </button>

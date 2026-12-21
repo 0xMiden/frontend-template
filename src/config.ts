@@ -19,7 +19,8 @@ export const NETWORK_POLL_INTERVAL_MS = 2_500;
 // network block cycles with margin.
 export const NETWORK_POLL_TIMEOUT_MS = 60_000;
 
-// Compiled v0.19 increment-note package, fetched at runtime for the counter.
+// Matching v0.19 packages from the same MASM build.
+export const COUNTER_ACCOUNT_PACKAGE_URL = "/packages/counter-account.masp";
 export const INCREMENT_NOTE_PACKAGE_URL = "/packages/increment-note.masp";
 
 // Application display name (used by wallet adapter)

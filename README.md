@@ -56,20 +56,24 @@ Vite reads `VITE_MIDEN_COUNTER_ADDRESS` when the dev server starts or the app bu
 | empty string (`VITE_MIDEN_COUNTER_ADDRESS=`) | Unconfigured — `<Counter>` renders the "address not configured" card while the provider still attempts its initial sync. |
 | any account id — hex (`0x…`) or bech32 (`mtst1…`) | Uses your own deployment (resolved via `AccountId.fromHex` / `fromBech32`). |
 
-The slot-name constant is fixed in `src/config.ts` and must match the counter contract's storage map name.
+The slot name in `src/config.ts` must match the counter's storage map. The app can read the previous Rust counter, but it disables increments unless the account exposes both procedure roots from `counter-account.masp`. It checks again before creating or funding the sender.
 
-To redeploy, use project-template's `miden-toolchain.toml` for contract builds. The guest SDK is `0.15.0` and the compiler is `0.11.0` from the `0.17.0` contract channel. Use the v0.19 host project for deployment. Rebuild both contracts together and keep the sources and tooling in the contract project.
+Use a local v0.19 `project-template` checkout containing `contracts/counter-account/counter_account.masm` and `contracts/increment-note/increment_note.masm`. The previous Rust contract produces different procedure roots. The note calls those procedures by root, so deploy a new public MASM counter with NoAuth and BasicWallet. No address is bundled.
 
-1. In the [project-template](https://github.com/0xMiden/project-template) repo (on the branch matching your SDK version), follow its build and deployment instructions to obtain a compatible public counter address.
-2. Copy the freshly built artifacts into this template:
-   ```bash
-   cp contracts/counter-account/target/miden/release/out.masp \
-      <frontend-template>/public/packages/counter-account.masp
-   cp contracts/increment-note/target/miden/release/out.masp \
-      <frontend-template>/public/packages/increment-note.masp
-   ```
-3. Set `VITE_MIDEN_COUNTER_ADDRESS=<your bech32 address>` in `.env.local` (or your shell environment) — no source edit required.
-4. Run `.claude/hooks/check-artifacts.sh` to check presence and size. Test both packages together with the installed SDK before using them on a network.
+From the directory containing both templates, build and test the pair with the pinned Rust host.
+
+```bash
+(
+  cd project-template &&
+  cargo run --release --locked --bin assemble &&
+  cargo test --release --locked -p integration
+) &&
+cp project-template/contracts/target/counter-account.masp \
+   project-template/contracts/target/increment-note.masp frontend-template/public/packages/ &&
+(cd frontend-template && bash .claude/hooks/check-artifacts.sh && yarn test && yarn build)
+```
+
+Follow the deployment instructions in the same `project-template` checkout. Set `VITE_MIDEN_COUNTER_ADDRESS` in `.env.local` to the new account ID on the configured network. The hook checks presence and size. Verify the pair with the installed SDK before using it on a network.
 
 ## Key Dependencies
 

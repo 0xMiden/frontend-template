@@ -12,17 +12,14 @@ if [ ! -d "$PACKAGES_DIR" ]; then
   exit 1
 fi
 
-# Check for .masp files
-MASP_FILES=$(find "$PACKAGES_DIR" -name "*.masp" 2>/dev/null)
-
-if [ -z "$MASP_FILES" ]; then
-  echo "ERROR: No .masp files found in $PACKAGES_DIR"
-  echo "Run 'cargo miden build' in the contract project and copy .masp files here."
-  exit 1
-fi
-
 echo "Contract artifacts in $PACKAGES_DIR:"
-while IFS= read -r file; do
+for name in counter-account increment-note; do
+  file="$PACKAGES_DIR/$name.masp"
+  if [ ! -f "$file" ]; then
+    echo "  ERROR: $file is missing"
+    ERRORS=$((ERRORS + 1))
+    continue
+  fi
   SIZE=$(wc -c < "$file" | tr -d ' ')
   if [ "$SIZE" -eq 0 ]; then
     echo "  ERROR: $file is empty (0 bytes)"
@@ -32,14 +29,14 @@ while IFS= read -r file; do
   else
     echo "  OK:    $file ($SIZE bytes)"
   fi
-done <<< "$MASP_FILES"
+done
 
 if [ $ERRORS -gt 0 ]; then
   echo ""
-  echo "$ERRORS artifact(s) have errors. Rebuild contracts with 'cargo miden build'."
+  echo "$ERRORS artifact(s) have errors. Rebuild contracts with 'cargo run --release --locked --bin assemble'."
   exit 1
 fi
 
 echo ""
-echo "All artifacts valid."
+echo "Both packages are present and nonempty."
 exit 0

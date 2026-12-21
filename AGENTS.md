@@ -166,7 +166,7 @@ Use for wallet-dependent features. Connects to the user's real browser where Bre
 
 ## Contract Artifact Handoff
 
-Frontend loads pre-compiled `.masp` packages from `public/packages/` at runtime.
+The frontend fetches both packages at runtime. Check both procedure roots from `counter-account.masp` when reading the count and again before creating or funding a sender. Keep incompatible counters read-only.
 
 ### Artifact location
 ```
@@ -176,21 +176,22 @@ public/packages/
 ```
 
 ### Building artifacts
-In the contract project (e.g., `project-template/`):
+From the matching MASM `project-template/` checkout with `frontend-template/` alongside it:
 ```bash
-cargo miden build --release
-# Copy .masp files from contracts/*/target/miden/release/ to public/packages/
+cargo run --release --locked --bin assemble
+cargo test --release --locked -p integration
+cp contracts/target/counter-account.masp contracts/target/increment-note.masp ../frontend-template/public/packages/
 ```
 
 ### Validate artifacts
 ```bash
-.claude/hooks/check-artifacts.sh
+bash .claude/hooks/check-artifacts.sh
 ```
 The hook checks presence and size. Test both packages together with the installed SDK to verify compatibility.
 
 ### v0.19 compatibility
 
-Use the v0.19 project-template host and its pinned contract channel `0.17.0` (guest SDK `0.15.0`, compiler `0.11.0`). Replace the two format-7 packages from the same build. Deploy a public counter with NoAuth + BasicWallet and set `VITE_MIDEN_COUNTER_ADDRESS`. No deployment is bundled.
+Use the v0.19 project-template host and the two MASM sources. The new note calls different procedure roots from the earlier Rust deployment. Replace the two format-7 packages from the same build. Deploy a public counter with NoAuth + BasicWallet and set `VITE_MIDEN_COUNTER_ADDRESS`. No deployment is bundled.
 
 ### Local storage and upgrades
 
@@ -199,9 +200,9 @@ Use the v0.19 project-template host and its pinned contract channel `0.17.0` (gu
 - Never call `migrateStorage` or `clearMidenStorage` on startup. They can delete every database prefixed `MidenClientDB_` on this origin. Keep one live client per store. Preserve the mini-app's separate `localStorage` journal.
 
 ### Failure recovery
-- **Missing artifacts**: Build contracts with `cargo miden build` or ask the PM to supply the `.masp` files
+- **Missing artifacts**: Build both packages with the commands above
 - **Stale artifacts**: Rebuild and re-copy after contract changes
-- If deserialization fails at runtime, rebuild both contracts in the matching project-template checkout with its pinned guest toolchain.
+- If deserialization fails at runtime, rebuild both contracts in the matching project-template checkout with its pinned Rust host and lockfile.
 
 ## v0.19 Increment Flow
 

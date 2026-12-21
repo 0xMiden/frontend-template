@@ -3,6 +3,8 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { vi, describe, it, expect, beforeEach } from "vitest";
 
 const chain = vi.hoisted(() => ({ baseFee: 0, balance: 0n }));
+const procedures = vi.hoisted(() => ["get", "increment"]);
+const hasProcedure = vi.fn<(digest: string) => boolean>();
 const mockFunding = vi.hoisted(() => vi.fn());
 const fundingNoteId = (id: string) => `0x${(id === "0xsender" ? "11" : "22").repeat(32)}`;
 
@@ -47,6 +49,7 @@ vi.mock("@miden-sdk/miden-sdk", async () => {
     "TransactionId",
     "Endpoint",
     "Package",
+    "StorageSlotArray",
     "NoteScript",
     "Note",
     "NoteAssets",
@@ -65,6 +68,9 @@ vi.mock("@miden-sdk/miden-sdk", async () => {
   ]) {
     exports[k] = stub();
   }
+  exports.AccountComponent = {
+    fromPackage: () => ({ getProcedures: () => procedures.map((digest) => ({ digest })) }),
+  };
   exports.RpcClient = class {
     free() {}
     async getBlockHeaderByNumber() { return { verificationBaseFee: () => chain.baseFee }; }
@@ -93,6 +99,7 @@ const exclusive = async <T,>(fn: () => Promise<T>): Promise<T> => {
   try { return await fn(); } finally { locked = false; }
 };
 const account = (id = "0xsender") => ({
+  code: () => ({ hasProcedure }),
   storage: () => ({ getMapItem: () => ({ toU64s: () => [BigInt(holder.n), 0n, 0n, 0n] }) }),
   vault: () => ({ getBalance: () => balances.get(id) ?? chain.balance }),
   id: () => ({ toString: () => id }),
@@ -152,6 +159,7 @@ async function setup() {
 describe("useIncrementCounter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFetch.mockReset();
     vi.stubGlobal("crypto", webcrypto);
     settings.clear();
     balances.clear();
@@ -159,6 +167,7 @@ describe("useIncrementCounter", () => {
     fundingAmount = 100000000n;
     locked = false;
     holder.n = 3;
+    hasProcedure.mockReturnValue(true);
     chain.baseFee = 0;
     chain.balance = 0n;
     client.isAccountAllowed.mockResolvedValue(true);
@@ -195,6 +204,54 @@ describe("useIncrementCounter", () => {
     const missing = renderHook(() => useIncrementCounter(COUNTER_ADDRESS));
     await waitFor(() => expect(missing.result.current.error).toMatch(/counter account not found/i));
     expect(missing.result.current.count).toBeNull();
+  });
+
+  it.each(["neither", "get", "increment"])(
+    "keeps the count readable but blocks writes with these matching procedures: %s",
+    async (present) => {
+      chain.baseFee = 7;
+      hasProcedure.mockImplementation((digest) => digest === present);
+      const { result } = await setup();
+      await waitFor(() => expect(result.current.error).toMatch(/MASM.*VITE_MIDEN_COUNTER_ADDRESS/));
+      expect(result.current.canIncrement).toBe(false);
+      await act(async () => { await result.current.increment(); });
+      expect(createWallet).not.toHaveBeenCalled();
+      expect(mockFunding).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+      expect(consume).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not accept an empty procedure list", async () => {
+    const expected = procedures.splice(0);
+    try {
+      const { result } = await setup();
+      await waitFor(() => expect(result.current.error).toMatch(/MASM/));
+      expect(result.current.canIncrement).toBe(false);
+    } finally { procedures.push(...expected); }
+  });
+
+  it("keeps the count read-only if the component package cannot be loaded", async () => {
+    const missing = { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    mockFetch.mockResolvedValueOnce(missing);
+    const { result } = await setup();
+    await waitFor(() => expect(result.current.error).toMatch(/counter.*404/i));
+    expect(result.current.canIncrement).toBe(false);
+    await act(async () => { await result.current.increment(); });
+    expect(createWallet).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("checks the refreshed account again before creating a sender", async () => {
+    const { result } = await setup();
+    await waitFor(() => expect(result.current.canIncrement).toBe(true));
+    expect(mockFetch).toHaveBeenCalledWith("/packages/counter-account.masp");
+    hasProcedure.mockReturnValue(false);
+    await act(async () => { await result.current.increment(); });
+    expect(result.current.canIncrement).toBe(false);
+    expect(createWallet).not.toHaveBeenCalled();
+    expect(mockFunding).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it.each([{ baseFee: 0, balance: 0n }, { baseFee: 7, balance: 28n }, { baseFee: 7, balance: 999999n }])(
