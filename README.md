@@ -75,6 +75,12 @@ cp project-template/contracts/target/counter-account.masp \
 
 Follow the deployment instructions in the same `project-template` checkout. Set `VITE_MIDEN_COUNTER_ADDRESS` in `.env.local` to the new account ID on the configured network. The hook checks presence and size. Verify the pair with the installed SDK before using it on a network.
 
+To verify a public Testnet increment with [Miden Verify 0.9.0](https://github.com/walnuthq/miden-verify/releases/tag/v0.9.0), set `NOTE_ID` to the output note ID from the publish transaction. Run this command from the matching `project-template` checkout so the verifier can read both the note and account sources.
+
+```bash
+miden-verify "$NOTE_ID" --network-id mtst --project-path contracts --entrypoint increment-note
+```
+
 ## Key Dependencies
 
 | Package | Version pin | Purpose |
