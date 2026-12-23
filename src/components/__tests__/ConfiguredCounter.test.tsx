@@ -13,7 +13,9 @@ const FIXTURE_ADDRESS = "0xdeadbeef00000001";
 
 const defaultHookReturn = {
   increment: vi.fn(),
+  retryRead: vi.fn(),
   count: 42 as number | null,
+  canIncrement: true,
   isSubmitting: false,
   status: null as string | null,
   error: null as string | null,
@@ -31,6 +33,17 @@ describe("ConfiguredCounter", () => {
     expect(
       screen.getByRole("button", { name: "count is 42" }),
     ).toBeInTheDocument();
+  });
+
+  it("disables increment while showing the count of an incompatible deployment", () => {
+    vi.mocked(useIncrementCounter).mockReturnValue({
+      ...defaultHookReturn,
+      canIncrement: false,
+      error: "Select a compatible MASM deployment.",
+    });
+    render(<ConfiguredCounter counterAddress={FIXTURE_ADDRESS} />);
+    expect(screen.getByRole("button", { name: "count is 42" })).toBeDisabled();
+    expect(screen.getByText("Select a compatible MASM deployment.")).toBeInTheDocument();
   });
 
   it("calls increment on button click", async () => {
