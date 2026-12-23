@@ -1,5 +1,6 @@
 import { webcrypto } from "node:crypto";
-import { renderHook, act, waitFor } from "@testing-library/react";
+import { render, renderHook, act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { vi, describe, it, expect, beforeEach } from "vitest";
 
 const chain = vi.hoisted(() => ({ baseFee: 0, balance: 0n }));
@@ -8,6 +9,9 @@ const hasProcedure = vi.fn<(digest: string) => boolean>();
 const mockFunding = vi.hoisted(() => vi.fn());
 const fundingNoteId = (id: string) => `0x${(id === "0xsender" ? "11" : "22").repeat(32)}`;
 
+const packageResponse = (status = 200) => ({
+  ok: status === 200, status, arrayBuffer: async () => new ArrayBuffer(0),
+});
 const mockFetch = vi.fn(async (url: string) => {
   if (url.startsWith("https://faucet-api.")) {
     const { pathname, searchParams } = new URL(url);
@@ -18,7 +22,7 @@ const mockFetch = vi.fn(async (url: string) => {
     };
     return { ok: true, json };
   }
-  return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) };
+  return packageResponse();
 });
 vi.stubGlobal("fetch", mockFetch);
 
@@ -85,6 +89,7 @@ vi.mock("@/lib/miden", async (importOriginal) => ({
 }));
 
 import { useMiden, useMidenClient, useCreateWallet, useConsume, useTransaction, useWaitForCommit } from "@miden-sdk/react";
+import { ConfiguredCounter } from "@/components/ConfiguredCounter";
 import { useIncrementCounter } from "../useIncrementCounter";
 
 const COUNTER_ADDRESS = "0xcounter";
@@ -98,6 +103,23 @@ const exclusive = async <T,>(fn: () => Promise<T>): Promise<T> => {
   locked = true;
   try { return await fn(); } finally { locked = false; }
 };
+const miden = {
+  client: null, isReady: true, isInitializing: false, error: null,
+  sync: vi.fn(), runExclusive: exclusive, prover: null,
+  hasSigner: false, clientStoreName: null, signerAccountId: null, signerConnected: null,
+};
+// Model the provider's queue when two reads overlap.
+function queueReads() {
+  let pending = Promise.resolve();
+  vi.mocked(useMiden).mockReturnValue({
+    ...miden,
+    runExclusive: (fn) => {
+      const read = pending.then(fn);
+      pending = read.then(() => {}, () => {});
+      return read;
+    },
+  });
+}
 const account = (id = "0xsender") => ({
   code: () => ({ hasProcedure }),
   storage: () => ({ getMapItem: () => ({ toU64s: () => [BigInt(holder.n), 0n, 0n, 0n] }) }),
@@ -184,11 +206,7 @@ describe("useIncrementCounter", () => {
       }
     });
     mockFunding.mockImplementation(async (id: string) => fundingNoteId(id));
-    vi.mocked(useMiden).mockReturnValue({
-      client: null, isReady: true, isInitializing: false, error: null,
-      sync: vi.fn(), runExclusive: exclusive, prover: null,
-      hasSigner: false, clientStoreName: null, signerAccountId: null, signerConnected: null,
-    });
+    vi.mocked(useMiden).mockReturnValue(miden);
     vi.mocked(useMidenClient).mockReturnValue(client as unknown as ReturnType<typeof useMidenClient>);
     vi.mocked(useCreateWallet).mockReturnValue({ createWallet } as unknown as ReturnType<typeof useCreateWallet>);
     vi.mocked(useConsume).mockReturnValue({ consume } as unknown as ReturnType<typeof useConsume>);
@@ -232,8 +250,7 @@ describe("useIncrementCounter", () => {
   });
 
   it("keeps the count read-only if the component package cannot be loaded", async () => {
-    const missing = { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
-    mockFetch.mockResolvedValueOnce(missing);
+    mockFetch.mockResolvedValueOnce(packageResponse(404));
     const { result } = await setup();
     await waitFor(() => expect(result.current.error).toMatch(/counter.*404/i));
     expect(result.current.canIncrement).toBe(false);
@@ -251,6 +268,83 @@ describe("useIncrementCounter", () => {
     expect(result.current.canIncrement).toBe(false);
     expect(createWallet).not.toHaveBeenCalled();
     expect(mockFunding).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed preflight import without funding or incrementing", async () => {
+    const user = userEvent.setup();
+    render(<ConfiguredCounter counterAddress={COUNTER_ADDRESS} />);
+    const increment = await screen.findByRole("button", { name: "count is 3" });
+    client.importAccountById.mockRejectedValueOnce(new Error("Transient RPC error"));
+    await user.click(increment);
+    expect(await screen.findByText("Transient RPC error")).toBeInTheDocument();
+    expect(increment).toBeDisabled();
+
+    // A successful import alone is insufficient if the refreshed code differs.
+    hasProcedure.mockReturnValue(false);
+    await user.click(screen.getByRole("button", { name: "Retry read" }));
+    expect(await screen.findByText(/does not match the MASM counter/)).toBeInTheDocument();
+    expect(increment).toBeDisabled();
+    hasProcedure.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Retry read" }));
+    await waitFor(() => expect(increment).toBeEnabled());
+    expect(screen.queryByText(/does not match/)).not.toBeInTheDocument();
+    expect(client.importAccountById).toHaveBeenCalledTimes(3);
+    expect(createWallet).not.toHaveBeenCalled();
+    expect(client.feeFaucetId).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(consume).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the count after a post-commit component 503 without repeating writes", async () => {
+    const user = userEvent.setup();
+    render(<ConfiguredCounter counterAddress={COUNTER_ADDRESS} />);
+    const increment = await screen.findByRole("button", { name: "count is 3" });
+    mockFetch.mockResolvedValueOnce(packageResponse()) // preflight component
+      .mockResolvedValueOnce(packageResponse()) // increment note
+      .mockResolvedValueOnce(packageResponse(503));
+    await user.click(increment);
+    expect(await screen.findByText(/component: HTTP 503/)).toBeInTheDocument();
+    expect(waitForCommit).toHaveBeenLastCalledWith("consume", expect.anything());
+    expect(increment).toHaveTextContent("count is 4");
+    expect(increment).toBeDisabled();
+
+    mockFetch.mockClear();
+    await user.click(screen.getByRole("button", { name: "Retry read" }));
+    await waitFor(() => expect(increment).toBeEnabled());
+    expect(mockFetch).toHaveBeenCalledExactlyOnceWith("/packages/counter-account.masp");
+    expect(increment).toHaveTextContent("count is 4");
+    expect(screen.queryByText(/HTTP 503/)).not.toBeInTheDocument();
+    expect(createWallet).toHaveBeenCalledOnce();
+    expect(client.feeFaucetId).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledOnce();
+    expect(consume).toHaveBeenCalledOnce();
+  });
+
+  it("ignores an earlier success when StrictMode's second read fails", async () => {
+    queueReads();
+    client.syncState.mockResolvedValueOnce({ blockNum: () => 123 })
+      .mockRejectedValueOnce(new Error("Sync failed"));
+    const { result } = renderHook(() => useIncrementCounter(COUNTER_ADDRESS), { reactStrictMode: true });
+    await waitFor(() => expect(result.current.error).toBe("Sync failed"));
+    expect(result.current.canIncrement).toBe(false);
+  });
+
+  it("stops a pending preflight if the counter changes", async () => {
+    queueReads();
+    const { result, rerender } = renderHook((address) => useIncrementCounter(address), {
+      initialProps: COUNTER_ADDRESS,
+    });
+    await waitFor(() => expect(result.current.canIncrement).toBe(true));
+    let finishCheck!: () => void;
+    mockFetch.mockImplementationOnce(() =>
+      new Promise((resolve) => { finishCheck = () => resolve(packageResponse()); }));
+    let attempt!: Promise<void>;
+    await act(async () => { attempt = result.current.increment(); });
+    rerender("0xother");
+    await act(async () => { finishCheck(); await attempt; });
+    await waitFor(() => expect(result.current.canIncrement).toBe(true));
+    expect(createWallet).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
 

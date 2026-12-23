@@ -80,10 +80,12 @@ export function useIncrementCounter(counterAddress: string) {
   const [status, setStatus] = useState<string | null>(null);
   const [count, setCount] = useState<number | null>(null);
   const { runExclusive, isReady } = useMiden();
-  const [compatibleAddress, setCompatibleAddress] = useState<string | null>(null);
-  const canIncrement = isReady && compatibleAddress === counterAddress;
-  const inFlight = useRef(false);
   const client = useMidenClient();
+  type CounterCheck = { address: string; client: typeof client };
+  const [verified, setVerified] = useState<CounterCheck | null>(null);
+  const latestCheck = useRef<CounterCheck | null>(null);
+  const canIncrement = isReady && verified?.address === counterAddress && verified.client === client;
+  const inFlight = useRef(false);
   const { createWallet } = useCreateWallet();
   const { consume } = useConsume();
   const { execute } = useTransaction();
@@ -93,44 +95,56 @@ export function useIncrementCounter(counterAddress: string) {
   // sync, and read its storage map. All WASM calls are serialized via
   // runExclusive to avoid "recursive use of an object" errors.
   const loadCount = useCallback(async (refresh = false) => {
-    setCompatibleAddress(null);
-    if (!isReady || !counterAddress) return false;
-    return await runExclusive(async () => {
+    // Even two queued reads of the same address (StrictMode) are distinct checks.
+    const check = { address: counterAddress, client };
+    latestCheck.current = check;
+    setVerified(null);
+    setError(null);
+    if (!isReady || !counterAddress) return null;
+    return runExclusive(async () => {
       const counterId = parseAccountId(counterAddress);
       if (refresh || !(await client.getAccount(counterId))) {
         await client.importAccountById(counterId);
       }
       await client.syncState();
       const account = await client.getAccount(counterId);
+      if (latestCheck.current !== check) return null;
       if (!account) {
         setCount(null);
-        setError(
+        throw new Error(
           `Counter account not found on-chain (${counterAddress}). Check VITE_MIDEN_COUNTER_ADDRESS / src/config.ts and confirm the counter is deployed on the configured network.`,
         );
-        return false;
       }
       setCount(readCount(account));
       await checkCounterCode(account);
-      setCompatibleAddress(counterAddress);
-      setError(null);
-      return true;
+      if (latestCheck.current !== check) return null;
+      setVerified(check);
+      return check;
+    }).catch((err) => {
+      if (latestCheck.current === check) setError(err instanceof Error ? err.message : String(err));
+      return null;
     });
   }, [isReady, client, runExclusive, counterAddress]);
 
   useEffect(() => {
-    loadCount().catch((err) => {
-      setError(err instanceof Error ? err.message : String(err));
-    });
+    setCount(null);
+    void loadCount();
+    return () => { latestCheck.current = null; };
   }, [loadCount]);
 
+  const retryRead = () => {
+    if (!inFlight.current) void loadCount(true);
+  };
+
   const increment = useCallback(async () => {
-    if (!canIncrement || inFlight.current) return;
+    if (!canIncrement || verified !== latestCheck.current || inFlight.current) return;
     inFlight.current = true;
     setStatus("Preparing increment...");
-    setError(null);
+    let check: CounterCheck | null = null;
     try {
       // Re-import before creating or funding the sender in case the deployed code changed.
-      if (!await loadCount(true)) return;
+      check = await loadCount(true);
+      if (!check) return;
       const response = await fetch(INCREMENT_NOTE_PACKAGE_URL);
       if (!response.ok) throw new Error(`Cannot load increment note: HTTP ${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -147,11 +161,13 @@ export function useIncrementCounter(counterAddress: string) {
       // Keep this key to recover senders funded by earlier versions of the example.
       let senderId = await readSetting("counter:sender:rc7");
       if (!senderId || !await runExclusive(() => client.getAccount(parseAccountId(senderId!)))) {
+        if (latestCheck.current !== check) return;
         const sender = await createWallet({ storageMode: "private" });
         senderId = sender.id().toString();
         await writeSetting("counter:sender:rc7", senderId);
       }
 
+      if (latestCheck.current !== check) return;
       await fundAccounts([
         { id: senderId, label: "sender" },
         { id: counterAddress, label: "counter" },
@@ -179,6 +195,7 @@ export function useIncrementCounter(counterAddress: string) {
           .withOwnOutputNotes(new NoteArray([note])).build();
         return { request, noteId };
       });
+      if (latestCheck.current !== check) return;
       setStatus("Publishing increment note...");
       const published = await execute({ accountId: senderId, request });
       await committed(published.transactionId);
@@ -202,17 +219,18 @@ export function useIncrementCounter(counterAddress: string) {
       const consumed = await consume({ accountId: counterAddress, notes: [noteId] });
       setStatus("Confirming new count...");
       await committed(consumed.transactionId);
-      await loadCount();
+      if (latestCheck.current === check) await loadCount();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (latestCheck.current === check) setError(err instanceof Error ? err.message : String(err));
     } finally {
       inFlight.current = false;
       setStatus(null);
     }
-  }, [canIncrement, counterAddress, client, runExclusive, createWallet, consume, execute, waitForCommit, loadCount]);
+  }, [canIncrement, verified, counterAddress, client, runExclusive, createWallet, consume, execute, waitForCommit, loadCount]);
 
   return {
     increment,
+    retryRead,
     canIncrement,
     count,
     isSubmitting: status !== null,

@@ -6,7 +6,7 @@ export function ConfiguredCounter({
 }: {
   counterAddress: string;
 }) {
-  const { increment, canIncrement, count, isSubmitting, status, error, explorerUrl } =
+  const { increment, retryRead, canIncrement, count, isSubmitting, status, error, explorerUrl } =
     useIncrementCounter(counterAddress);
 
   // While an increment is in flight the button shows the current step; otherwise
@@ -36,6 +36,9 @@ export function ConfiguredCounter({
         </a>
       </p>
       {error && <p className="error">{error}</p>}
+      {error && !canIncrement && !isSubmitting && (
+        <button type="button" onClick={retryRead}>Retry read</button>
+      )}
     </div>
   );
 }

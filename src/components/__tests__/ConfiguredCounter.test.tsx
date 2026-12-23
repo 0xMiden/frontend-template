@@ -13,6 +13,7 @@ const FIXTURE_ADDRESS = "0xdeadbeef00000001";
 
 const defaultHookReturn = {
   increment: vi.fn(),
+  retryRead: vi.fn(),
   count: 42 as number | null,
   canIncrement: true,
   isSubmitting: false,
